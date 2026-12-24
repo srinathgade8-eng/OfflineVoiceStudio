@@ -12,13 +12,13 @@ jobs:
         shell: bash
         run: |
           mkdir model
-          U=https://huggingface.co/myshell-ai/OpenVoiceV2/resolve/main/converter
-          curl -fL $U/config.json -o model/config.json
-          curl -fL $U/checkpoint.pth -o model/checkpoint.pth
+          U=https://github.com/bshall/knn-vc/releases/download/v0.1
+          curl -fL $U/WavLM-Large.pt -o model/wavlm.pt
+          curl -fL $U/prematch_g_02500000.pt -o model/hifigan.pt
           R=https://raw.githubusercontent.com/myshell-ai/OpenVoice/74a1d147b17a8c3092dd5430504bd83ef6c7eb23/resources
           curl -fL $R/example_reference.mp3 -o ref.mp3
           curl -fL $R/demo_speaker0.mp3 -o src.mp3
-      - run: pyinstaller --noconfirm --windowed --name OfflineVoiceStudio --add-data "model;model" --add-data "OPENVOICE_LICENSE.txt;." --collect-all imageio_ffmpeg app.py
+      - run: pyinstaller --noconfirm --windowed --name OfflineVoiceStudio --add-data "model;model" --add-data "KNNVC_LICENSE.txt;." --add-data "hifigan/config_v1_wavlm.json;hifigan" --collect-all imageio_ffmpeg app.py
       - name: Real conversion test with the built exe
         shell: pwsh
         run: |
