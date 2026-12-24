@@ -46,7 +46,7 @@ def model():
     from hifigan.models import Generator
     from hifigan.utils import AttrDict
     torch.set_num_threads(max(1, psutil.cpu_count(logical=False) or 2))
-    ck = torch.load(MODEL / "wavlm.pt", map_location="cpu", mmap=True, weights_only=False)
+    ck = torch.load(str(MODEL / "wavlm.pt"), map_location="cpu", mmap=True, weights_only=False)
     ck["cfg"]["encoder_layers"] = 6  # only layers 1-6 are used; skips most of the model
     wavlm = WavLM(WavLMConfig(ck["cfg"]))
     result = wavlm.load_state_dict(ck["model"], strict=False, assign=True)
