@@ -87,7 +87,7 @@ class Main(QMainWindow):
              bar(button("Import", self.import_), button("Export", self.export_)))
 
         self.limit = QSpinBox(minimum=10, maximum=600, value=60, suffix=" s")
-        self.chunk = QSpinBox(minimum=5, maximum=30, value=15, suffix=" s")
+        self.chunk = QSpinBox(minimum=5, maximum=30, value=10, suffix=" s")
         page("Settings", QLabel("Maximum source length (long clips are slow on CPU)"), self.limit,
              QLabel("Chunk size (lower uses less RAM)"), self.chunk, QLabel(f"Data folder: {engine.DATA}"))
         nav.currentRowChanged.connect(pages.setCurrentIndex); nav.setCurrentRow(0); self.refresh()

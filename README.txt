@@ -10,7 +10,7 @@ BUILD THE INSTALLER (once, needs internet; the build runs on GitHub, not your PC
    Windows may warn about an unsigned app: More info > Run anyway.
 
 USE
-1. Create Profile: name it, add or record 10-60 s of clean speech, tick consent, Create.
+1. Create Profile: name it, add or record 2-5 min of clean speech, tick consent, Create.
 2. Convert: upload source, choose voice, Convert, Play, Export.
 Profiles can be renamed, deleted, imported and exported in Voice Library.
 
@@ -26,4 +26,4 @@ TROUBLESHOOTING
 - Other errors: see %LOCALAPPDATA%\OfflineVoiceStudio\app.log
 - Red build: copy the failed step's log and send it to me.
 
-Model and code: OpenVoice V2 by MyShell, MIT License.
+Model and code: kNN-VC by Baas et al., MIT License. Recreate old voice profiles after updating.

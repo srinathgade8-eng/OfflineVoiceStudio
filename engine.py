@@ -1,6 +1,6 @@
-"""Offline voice conversion with the OpenVoice V2 tone color converter (CPU only)."""
+"""Offline voice conversion with the kNN-VC (WavLM + HiFi-GAN) (CPU only)."""
 import os, sys, json, subprocess, shutil, zipfile
-os.environ["PYTORCH_JIT"] = "0"  # required inside a frozen exe
+os.environ["PYTORCH_JIT"] = "0"
 from pathlib import Path
 import numpy as np, soundfile as sf, imageio_ffmpeg, psutil
 
@@ -9,11 +9,11 @@ MODEL = BASE / "model"
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "OfflineVoiceStudio"
 PROFILES, OUTPUTS, TEMP = DATA / "profiles", DATA / "outputs", DATA / "temp"
 for d in (PROFILES, OUTPUTS, TEMP): d.mkdir(parents=True, exist_ok=True)
-SR = 22050
+SR = 16000
 _model = None
 
 def ready():
-    return all((MODEL / f).is_file() for f in ("config.json", "checkpoint.pth"))
+    return all((MODEL / f).is_file() for f in ("wavlm.pt", "hifigan.pt"))
 
 def ffmpeg(*args):
     r = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-v", "error", *map(str, args)],
@@ -31,7 +31,7 @@ def load(path, max_sec=None):
 
 def quality(path):
     a = load(path); sec = len(a) / SR; notes = []
-    if sec < 10: notes.append("short (10-60 s is better)")
+    if sec < 30: notes.append("short (2-5 min total is better)")
     if np.sqrt(np.mean(a * a)) < 0.02: notes.append("very quiet")
     if np.mean(np.abs(a) > 0.99) > 0.001: notes.append("clipped/distorted")
     return f"{sec:.0f} s: " + (", ".join(notes) or "level and length OK (noise is not checked)")
@@ -40,73 +40,79 @@ def model():
     global _model
     if _model: return _model
     if not ready(): raise RuntimeError("Voice model is not installed. Please reinstall the app.")
-    if psutil.virtual_memory().available < 700 * 2**20:
-        raise MemoryError
+    if psutil.virtual_memory().available < 1000 * 2**20: raise MemoryError
     import torch
-    from openvoice.models import SynthesizerTrn
+    from wavlm.WavLM import WavLM, WavLMConfig
+    from hifigan.models import Generator
+    from hifigan.utils import AttrDict
     torch.set_num_threads(max(1, psutil.cpu_count(logical=False) or 2))
-    cfg = json.loads((MODEL / "config.json").read_text(encoding="utf-8"))
-    d = cfg["data"]
-    net = SynthesizerTrn(0, d["filter_length"] // 2 + 1, n_speakers=d["n_speakers"], **cfg["model"]).eval()
-    state = torch.load(MODEL / "checkpoint.pth", map_location="cpu")["model"]
-    missing, _ = net.load_state_dict(state, strict=False)
-    if missing: raise RuntimeError("The voice model file is corrupt or incompatible.")
-    _model = (net, d)
+    ck = torch.load(MODEL / "wavlm.pt", map_location="cpu", mmap=True, weights_only=False)
+    ck["cfg"]["encoder_layers"] = 6  # only layers 1-6 are used; skips most of the model
+    wavlm = WavLM(WavLMConfig(ck["cfg"]))
+    result = wavlm.load_state_dict(ck["model"], strict=False, assign=True)
+    if result.missing_keys: raise RuntimeError("The voice model file is corrupt or incompatible.")
+    wavlm.eval()
+    h = AttrDict(json.loads((BASE / "hifigan" / "config_v1_wavlm.json").read_text()))
+    voc = Generator(h)
+    voc.load_state_dict(torch.load(MODEL / "hifigan.pt", map_location="cpu", weights_only=False)["generator"])
+    voc.eval(); voc.remove_weight_norm()
+    _model = (wavlm, voc)
     return _model
 
-def spectrum(a):
+def features(a):
+    """One 1024-value WavLM (layer 6) vector per 20 ms of audio."""
     import torch
-    net, d = model()
-    n, hop, win = d["filter_length"], d["hop_length"], d["win_length"]
-    y = torch.nn.functional.pad(torch.from_numpy(a)[None, None], ((n - hop) // 2,) * 2, "reflect")[0]
-    s = torch.stft(y, n, hop, win, torch.hann_window(win), center=False, return_complex=True)
-    return torch.sqrt(s.abs() ** 2 + 1e-6)
-
-def embed(a):
-    """Speaker embedding, averaged over 10 s pieces to limit memory."""
-    import torch
-    net, _ = model()
-    pieces = [a[i:i + 10 * SR] for i in range(0, len(a), 10 * SR)]
-    pieces = [p for p in pieces if len(p) >= SR] or [a]
     with torch.inference_mode():
-        return torch.stack([net.ref_enc(spectrum(p).transpose(1, 2)).unsqueeze(-1) for p in pieces]).mean(0)
+        return model()[0].extract_features(torch.from_numpy(a)[None], output_layer=6,
+                                           ret_layer_results=False)[0][0]
+
+def trim_silence(a):
+    frames = a[:len(a) // 320 * 320].reshape(-1, 320)
+    level = np.sqrt((frames ** 2).mean(1))
+    return frames[level > max(0.004, 0.05 * np.percentile(level, 95))].reshape(-1)
 
 def create_profile(name, files):
     name = "".join(c for c in name if c.isalnum() or c in " _-").strip()
     if not name or not files: raise ValueError("Enter a name and add at least one recording.")
     folder = PROFILES / name
     if folder.exists(): raise ValueError("A profile with this name already exists.")
-    audio = np.concatenate([load(f, 120) for f in files])
-    se = embed(audio).numpy()
+    audio = trim_silence(np.concatenate([load(f, 600) for f in files]))[:600 * SR]
+    if len(audio) < 10 * SR: raise ValueError("Add at least 10 seconds of speech (2-5 minutes is much better).")
+    audio = audio / max(1e-4, np.abs(audio).max()) * 0.95
+    bank = np.concatenate([features(audio[i:i + 10 * SR]).numpy().astype("float16")
+                           for i in range(0, len(audio), 10 * SR) if len(audio) - i >= SR])
     folder.mkdir()
-    np.save(folder / "se.npy", se)
+    np.save(folder / "se.npy", bank)
     sf.write(folder / "preview.wav", audio[:8 * SR], SR)
 
-def convert(source, profile, similarity=1.0, pitch=0, max_sec=60, chunk_sec=15, progress=lambda p: None):
+def convert(source, profile, similarity=1.0, pitch=0, max_sec=60, chunk_sec=10, progress=lambda p: None):
     import torch
-    net, d = model()
+    import torch.nn.functional as F
+    bank = np.load(PROFILES / profile / "se.npy")
+    if bank.ndim != 2 or bank.shape[1] != 1024:
+        raise ValueError("This profile was made by the old version. Delete it and create it again.")
     audio = load(source, max_sec)
-    target = torch.from_numpy(np.load(PROFILES / profile / "se.npy"))
-    src = embed(audio)
-    tgt = src + similarity * (target - src)
-    size, lap = chunk_sec * SR, SR // 2
-    out, weight = np.zeros(len(audio), "float32"), np.zeros(len(audio), "float32")
-    starts = range(0, max(1, len(audio) - lap), size - lap)
-    for k, i in enumerate(starts):
-        part = audio[i:i + size]
+    bank = torch.from_numpy(bank).float()
+    keys = F.normalize(bank, dim=1)
+    size = chunk_sec * SR
+    parts, i = [], 0
+    while i < len(audio):
+        end = len(audio) if len(audio) - i < size + SR else i + size
+        parts.append(audio[i:end]); i = end
+    out = []
+    for k, part in enumerate(parts):
+        q = features(part)
+        near = (F.normalize(q, dim=1) @ keys.T).topk(min(4, len(bank)), dim=1).indices
+        mix = similarity * bank[near].mean(1) + (1 - similarity) * q
         with torch.inference_mode():
-            spec = spectrum(part)
-            y = net.voice_conversion(spec, torch.LongTensor([spec.size(-1)]), src, tgt, tau=0.3)[0][0, 0].numpy()
-        y = np.pad(y[:len(part)], (0, max(0, len(part) - len(y))))
-        w = np.ones(len(part), "float32"); n = min(lap, len(part))
-        if i: w[:n] = np.linspace(0.001, 1, n)
-        if i + size < len(audio): w[-n:] *= np.linspace(1, 0.001, n)
-        out[i:i + len(part)] += y * w; weight[i:i + len(part)] += w
-        progress(int(100 * (k + 1) / len(starts)))
+            y = model()[1](mix[None])[0, 0].numpy()
+        out.append(np.pad(y[:len(part)], (0, max(0, len(part) - len(y)))))
+        progress(int(100 * (k + 1) / len(parts)))
+    out = np.concatenate(out)
     result = OUTPUTS / f"{profile}_{len(list(OUTPUTS.glob('*.wav'))) + 1:03d}.wav"
     while result.exists(): result = result.with_stem(result.stem + "_new")
     raw = TEMP / "raw.wav"
-    sf.write(raw, np.clip(out / np.maximum(weight, 1e-6), -1, 1), SR)
+    sf.write(raw, np.clip(out, -1, 1), SR)
     if pitch:
         f = 2 ** (pitch / 12)
         ffmpeg("-i", raw, "-af", f"asetrate={int(SR * f)},aresample={SR},atempo={SR / int(SR * f)}", result)
