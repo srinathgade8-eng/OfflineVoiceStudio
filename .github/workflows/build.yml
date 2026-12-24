@@ -1,1 +1,31 @@
-
+name: Build Windows installer
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.10"}
+      - run: pip install -r requirements.txt
+      - name: Download model and test audio
+        shell: bash
+        run: |
+          mkdir model
+          U=https://huggingface.co/myshell-ai/OpenVoiceV2/resolve/main/converter
+          curl -fL $U/config.json -o model/config.json
+          curl -fL $U/checkpoint.pth -o model/checkpoint.pth
+          R=https://raw.githubusercontent.com/myshell-ai/OpenVoice/74a1d147b17a8c3092dd5430504bd83ef6c7eb23/resources
+          curl -fL $R/example_reference.mp3 -o ref.mp3
+          curl -fL $R/demo_speaker0.mp3 -o src.mp3
+      - run: pyinstaller --noconfirm --windowed --name OfflineVoiceStudio --add-data "model;model" --add-data "OPENVOICE_LICENSE.txt;." --collect-all imageio_ffmpeg app.py
+      - name: Real conversion test with the built exe
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/OfflineVoiceStudio/OfflineVoiceStudio.exe -ArgumentList "--selftest","ref.mp3","src.mp3" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:LOCALAPPDATA/OfflineVoiceStudio/app.log"; exit 1 }
+      - run: choco install innosetup -y --no-progress
+      - run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss'
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with: {name: OfflineVoiceStudio_Setup, path: release/*.exe}
