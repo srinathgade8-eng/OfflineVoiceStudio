@@ -15,10 +15,24 @@ jobs:
           U=https://github.com/bshall/knn-vc/releases/download/v0.1
           curl -fL $U/WavLM-Large.pt -o model/wavlm.pt
           curl -fL $U/prematch_g_02500000.pt -o model/hifigan.pt
+          T=https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models
+          for v in en:en_US-amy hi:hi_IN-rohan; do
+            curl -fL $T/vits-piper-${v#*:}-medium.tar.bz2 -o v.tar.bz2
+            mkdir model/tts_${v%:*}
+            tar -xjf v.tar.bz2 -C model/tts_${v%:*} --strip-components=1
+          done
+          V=https://huggingface.co/rhasspy/piper-voices/resolve/8906ee338f2b6ae9049217f711d93875525f4eb6/te/te_IN/google/medium
+          mkdir model/tts_te
+          curl -fL $V/te_IN-google-medium.onnx -o model/tts_te/te.onnx
+          curl -fL $V/te_IN-google-medium.onnx.json -o model/tts_te/te.onnx.json
+          curl -fL $V/MODEL_CARD -o model/tts_te/MODEL_CARD
+          cp -r model/tts_en/espeak-ng-data model/tts_te/
+          pip install onnx==1.16.1
+          python convert_voice.py model/tts_te
           R=https://raw.githubusercontent.com/myshell-ai/OpenVoice/74a1d147b17a8c3092dd5430504bd83ef6c7eb23/resources
           curl -fL $R/example_reference.mp3 -o ref.mp3
           curl -fL $R/demo_speaker0.mp3 -o src.mp3
-      - run: pyinstaller --noconfirm --windowed --name OfflineVoiceStudio --add-data "model;model" --add-data "KNNVC_LICENSE.txt;." --add-data "hifigan/config_v1_wavlm.json;hifigan" --collect-all imageio_ffmpeg app.py
+      - run: pyinstaller --noconfirm --windowed --name OfflineVoiceStudio --add-data "model;model" --add-data "KNNVC_LICENSE.txt;." --add-data "hifigan/config_v1_wavlm.json;hifigan" --collect-all imageio_ffmpeg --collect-all sherpa_onnx app.py
       - name: Real conversion test with the built exe
         shell: pwsh
         run: |
