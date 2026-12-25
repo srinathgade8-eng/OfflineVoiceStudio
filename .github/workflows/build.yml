@@ -32,6 +32,9 @@ jobs:
           R=https://raw.githubusercontent.com/myshell-ai/OpenVoice/74a1d147b17a8c3092dd5430504bd83ef6c7eb23/resources
           curl -fL $R/example_reference.mp3 -o ref.mp3
           curl -fL $R/demo_speaker0.mp3 -o src.mp3
+      - name: Test Telugu voice
+        shell: bash
+        run: python -X utf8 -c "import engine, tts, pathlib; engine.MODEL = pathlib.Path('model'); print(tts.speak('\u0c28\u0c2e\u0c38\u0c4d\u0c15\u0c3e\u0c30\u0c02'))"
       - run: pyinstaller --noconfirm --windowed --name OfflineVoiceStudio --add-data "model;model" --add-data "KNNVC_LICENSE.txt;." --add-data "hifigan/config_v1_wavlm.json;hifigan" --collect-all imageio_ffmpeg --collect-all sherpa_onnx app.py
       - name: Real conversion test with the built exe
         shell: pwsh
