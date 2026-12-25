@@ -3,17 +3,17 @@ import re
 import soundfile as sf
 import engine
 
-VOICES = {"English": "tts_en", "Hindi": "tts_hi"}
+VOICES = {"Telugu": "tts_te", "English": "tts_en", "Hindi": "tts_hi"}
 
 def speak(text, language="English", speed=1.0):
     """Returns the path of a WAV file that reads the text in the plain voice."""
     text = " ".join(re.sub(r"\[[^\]]*\]", " ", text).split())  # [tags] are never read aloud
     if not text: raise ValueError("Type some text first.")
     if len(text) > 3000: raise ValueError("Please use 3000 characters or fewer at a time.")
-    if re.search("[\u0c00-\u0c7f]", text): raise ValueError("Telugu text is not supported yet.")
-    hindi = bool(re.search("[\u0900-\u097f]", text))
-    if hindi != (language == "Hindi"):
-        raise ValueError("Choose the language that matches your text (Hindi must be in Devanagari).")
+    # the script of the text decides the language, so a wrong dropdown choice does not matter
+    if re.search("[\u0c00-\u0c7f]", text): language = "Telugu"
+    elif re.search("[\u0900-\u097f]", text): language = "Hindi"
+    else: language = "English"
     folder = engine.MODEL / VOICES[language]
     onnx = next(folder.glob("*.onnx"), None)
     if not onnx: raise RuntimeError("The text voice is not installed. Please reinstall the app.")

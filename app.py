@@ -203,7 +203,7 @@ def selftest(ref, src):
     assert np.abs(sf.read(out)[0]).max() > 0.01, "silent output"
     engine.ffmpeg("-i", out, engine.TEMP / "selftest.mp3")
     out.unlink()
-    for lang, text in (("English", "This is a test."), ("Hindi", "\u0928\u092e\u0938\u094d\u0924\u0947")):
+    for lang, text in (("Telugu", "\u0c28\u0c2e\u0c38\u0c4d\u0c15\u0c3e\u0c30\u0c02"), ("English", "This is a test."), ("Hindi", "\u0928\u092e\u0938\u094d\u0924\u0947")):
         engine.convert(tts.speak(text, lang), name).unlink()
     shutil.rmtree(engine.PROFILES / name)
 
