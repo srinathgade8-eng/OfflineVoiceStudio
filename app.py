@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, QThread, Signal, QUrl
 from PySide6.QtGui import QPainter, QColor
 from PySide6.QtWidgets import *
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
-import engine
+import engine, tts
 
 logging.basicConfig(filename=engine.DATA / "app.log", level=logging.INFO)
 AUDIO = "Audio (*.wav *.mp3 *.flac *.m4a)"
@@ -58,6 +58,7 @@ class Main(QMainWindow):
         status = "● OFFLINE READY" if engine.ready() else "● Voice model missing"
         page("Dashboard", QLabel("<h1>🎙 Offline AI Voice Studio</h1>"), QLabel(status),
              button("Create Voice Profile", lambda: nav.setCurrentRow(1)),
+             button("Text to Speech", lambda: nav.setCurrentRow(5)),
              button("Voice Conversion", lambda: nav.setCurrentRow(2)),
              button("My Voice Library", lambda: nav.setCurrentRow(3)),
              button("Settings", lambda: nav.setCurrentRow(4)))
@@ -90,6 +91,15 @@ class Main(QMainWindow):
         self.chunk = QSpinBox(minimum=5, maximum=30, value=10, suffix=" s")
         page("Settings", QLabel("Maximum source length (long clips are slow on CPU)"), self.limit,
              QLabel("Chunk size (lower uses less RAM)"), self.chunk, QLabel(f"Data folder: {engine.DATA}"))
+        self.text = QPlainTextEdit(placeholderText="Type or paste your text here"); self.text.setMinimumHeight(180)
+        self.lang = QComboBox(); self.lang.addItems(list(tts.VOICES))
+        self.text_voice = QComboBox()
+        self.speed = QDoubleSpinBox(minimum=0.6, maximum=1.6, singleStep=0.1, value=1.0, suffix=" x")
+        self.say = button("GENERATE SPEECH", self.generate)
+        page("Type Text", self.text, QLabel("Language of the text"), self.lang, QLabel("Voice"), self.text_voice,
+             QLabel("Speed"), self.speed, self.say,
+             bar(button("▶ Play result", lambda: self.play(self.result)), button("■ Stop", self.player.stop),
+                 button("Export WAV / MP3", self.export)))
         nav.currentRowChanged.connect(pages.setCurrentIndex); nav.setCurrentRow(0); self.refresh()
 
     def safe(self, fn):
@@ -99,10 +109,10 @@ class Main(QMainWindow):
 
     def run(self, fn, done):
         if self.job and self.job.isRunning(): raise RuntimeError("Please wait for the current task to finish.")
-        self.go.setEnabled(False); self.create.setEnabled(False)
+        for b in (self.go, self.create, self.say): b.setEnabled(False)
         self.job = Job(fn); self.job.ok.connect(done); self.job.progress.connect(self.bar.setValue)
         self.job.fail.connect(lambda m: QMessageBox.warning(self, "Problem", m))
-        self.job.finished.connect(lambda: (self.go.setEnabled(True), self.create.setEnabled(True),
+        self.job.finished.connect(lambda: ([b.setEnabled(True) for b in (self.go, self.create, self.say)],
                                            self.statusBar().clearMessage()))
         self.statusBar().showMessage("Working… the first run loads the model."); self.job.start()
 
@@ -140,6 +150,7 @@ class Main(QMainWindow):
     def refresh(self):
         names = sorted(p.name for p in engine.PROFILES.iterdir() if (p / "se.npy").exists())
         for w in (self.voice, self.library): w.clear(); w.addItems(names)
+        self.text_voice.clear(); self.text_voice.addItems(["Plain voice"] + names)
     def selected(self):
         item = self.library.currentItem()
         if not item: raise ValueError("Select a profile first.")
@@ -169,6 +180,15 @@ class Main(QMainWindow):
                 self.pitch.value(), self.limit.value(), self.chunk.value())
         def done(path): self.result = path; self.wave.show_file(path)
         self.bar.setValue(0); self.run(lambda p: engine.convert(*args, progress=p), done)
+    def generate(self):
+        text, lang, speed = self.text.toPlainText(), self.lang.currentText(), self.speed.value()
+        use = self.text_voice.currentIndex() > 0; name = self.text_voice.currentText(); chunk = self.chunk.value()
+        def work(progress):
+            path = tts.speak(text, lang, speed)
+            return engine.convert(path, name, max_sec=600, chunk_sec=chunk, progress=progress) if use else path
+        def done(path):
+            self.result = path; QMessageBox.information(self, "Done", "Speech is ready. Press Play result.")
+        self.run(work, done)
     def export(self):
         if not self.result: raise ValueError("Convert something first.")
         f = QFileDialog.getSaveFileName(self, "Export", self.result.name, "WAV (*.wav);;MP3 (*.mp3)")[0]
@@ -182,7 +202,10 @@ def selftest(ref, src):
     out = engine.convert(src, name, max_sec=600)
     assert np.abs(sf.read(out)[0]).max() > 0.01, "silent output"
     engine.ffmpeg("-i", out, engine.TEMP / "selftest.mp3")
-    shutil.rmtree(engine.PROFILES / name); out.unlink()
+    out.unlink()
+    for lang, text in (("English", "This is a test."), ("Hindi", "\u0928\u092e\u0938\u094d\u0924\u0947")):
+        engine.convert(tts.speak(text, lang), name).unlink()
+    shutil.rmtree(engine.PROFILES / name)
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--selftest"]:
