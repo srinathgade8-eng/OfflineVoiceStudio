@@ -85,6 +85,21 @@ def create_profile(name, files):
     np.save(folder / "se.npy", bank)
     sf.write(folder / "preview.wav", audio[:8 * SR], SR)
 
+HOP = 160
+
+def gate(source, output, floor_db=-30):
+    n = len(output)
+    src = np.pad(source[:n], (0, max(0, n - len(source))))
+    blocks = np.pad(src, (0, -n % HOP)).reshape(-1, HOP)
+    db = 20 * np.log10(np.sqrt((blocks ** 2).mean(1)) + 1e-7)
+    speech = db > max(-55, np.percentile(db, 95) - 35)
+    # keep 60 ms around speech so word starts and endings are not cut
+    speech = np.convolve(speech, np.ones(13), "same") > 0
+    gain = np.where(speech, 1.0, 10 ** (floor_db / 20))
+    gain = np.convolve(np.pad(gain, 3, mode="edge"), np.ones(7) / 7, "valid")  # 70 ms fades
+    t = np.arange(len(gain)) * HOP + HOP // 2
+    return (output * np.interp(np.arange(n), t, gain)).astype("float32"), speech
+
 def convert(source, profile, similarity=1.0, pitch=0, max_sec=60, chunk_sec=10, progress=lambda p: None):
     import torch
     import torch.nn.functional as F
@@ -109,6 +124,7 @@ def convert(source, profile, similarity=1.0, pitch=0, max_sec=60, chunk_sec=10, 
         out.append(np.pad(y[:len(part)], (0, max(0, len(part) - len(y)))))
         progress(int(100 * (k + 1) / len(parts)))
     out = np.concatenate(out)
+    out = gate(audio, out)[0]  # silence stays silent
     result = OUTPUTS / f"{profile}_{len(list(OUTPUTS.glob('*.wav'))) + 1:03d}.wav"
     while result.exists(): result = result.with_stem(result.stem + "_new")
     raw = TEMP / "raw.wav"

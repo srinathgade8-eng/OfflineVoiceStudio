@@ -172,7 +172,7 @@ class Main(QMainWindow):
     def export(self):
         if not self.result: raise ValueError("Convert something first.")
         f = QFileDialog.getSaveFileName(self, "Export", self.result.name, "WAV (*.wav);;MP3 (*.mp3)")[0]
-        if f: engine.ffmpeg("-i", self.result, f)
+        if f: engine.ffmpeg("-i", self.result, "-b:a", "160k", f)
 
 def selftest(ref, src):
     """Build check: a real conversion using the bundled model."""
