@@ -8,7 +8,8 @@ path = next(folder.glob("*.onnx"))
 config = json.loads(Path(str(path) + ".json").read_text(encoding="utf-8"))
 with open(folder / "tokens.txt", "w", encoding="utf-8", newline="\n") as f:
     for symbol, ids in config["phoneme_id_map"].items():
-        f.write(f"{symbol} {ids[0]}\n")
+        if len(symbol) == 1:  # the speech library cannot read two-letter entries such as "aɪ"
+            f.write(f"{symbol} {ids[0]}\n")
 model = onnx.load(str(path))
 meta = {"model_type": "vits", "comment": "piper", "language": config["language"]["name_english"],
         "voice": config["espeak"]["voice"], "has_espeak": 1, "n_speakers": config["num_speakers"],
